@@ -1,41 +1,28 @@
-[![JWall Engineering](https://raw.githubusercontent.com/JWall-Engineering/jwall-engineering-branding/main/assets/banner/jwall-engineering-readme-banner.png)](https://github.com/JWall-Engineering)
+# AWS state backend for OpenTofu
 
-# repository-template
+Creates a versioned S3 bucket in the account-regional namespace, adjacent native lock keys, a dedicated writer role per calling root, and an independent recovery role. The AWS provider account, Region, and bootstrap role must match the supplied binding. Run the bootstrap root with its own encrypted local state and retain a separately recoverable encrypted backup. The [standalone example](examples/basic) runs with OpenTofu 1.13.11 and AWS provider 6.73.0.
 
-[![GitHub release](https://img.shields.io/github/v/release/JWall-Engineering/repository-template?label=release)](https://github.com/JWall-Engineering/repository-template/releases/latest)
-[![CI](https://github.com/JWall-Engineering/repository-template/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/JWall-Engineering/repository-template/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/JWall-Engineering/repository-template/blob/main/LICENSE)
+## Inputs
 
-The standard every one of my projects starts from: how its GitHub organization is set up, how each repository in it works, and a working copy of every file those rules call for. The repository follows its own conventions, so what's here is known to pass its own CI.
-
-## The conventions
-
-| Document | Covers |
+| Input | Purpose |
 | --- | --- |
-| [organization-conventions.md](organization-conventions.md) | When a project gets its own GitHub organization, naming, the standard `.github` and `<project>-branding` repositories, the per-organization release bot and organization secrets, Jaws for all cloud infrastructure, and the new organization checklist |
-| [repository-conventions.md](repository-conventions.md) | One-line Conventional Commits with a shared set of types and a per-repository set of scopes, commitlint, pull requests, issues, merging, CI, Jaws, Release Please, the README header, and the new repository checklist |
-| [ways-of-working.md](ways-of-working.md) | How work moves: an issue for everything, one GitHub Projects board per organization with the statuses `BACKLOG`, `IN PROGRESS`, `BLOCKED` and `DONE`, assignees, and how coding agents take part through the label-driven tasks in `ai-automation` |
+| `account_id` and `region` | Backend account and Region. Supply the AWS provider from the calling root. |
+| `bucket_name` | The full owned S3 name ending in `-<account>-<region>-an`. |
+| `bootstrap_role_arn` | The exact role in the backend account authorized for this module’s control plane. |
+| `roots` | A map of roots. Each entry takes an exact `key` ending in `.tfstate`, `writer_role_name`, and a `writer_trust` object. Choose keys with distinct S3 discovery prefixes. |
+| `recovery` | `role_name` and a `trust` object bound to an independent source IAM role. |
+| `tags` | Optional tags on the bucket and access roles. |
 
-## The files a new repository copies
+Each trust object takes `principal_arn` for one existing IAM role and an optional `session_user` that matches the source role session's user ID suffix. The source role needs its own permission to assume the corresponding backend role. The calling root owns the AWS credentials and each backend profile.
 
-| Path | What it is |
-| --- | --- |
-| `commitlint.config.mjs` | The shared types and this repository's `SCOPES`; replace the scopes with the new repository's own |
-| `tools/commitlint/` | The local rules `only-coauthor-trailers`, `single-scope` and `subject-lowercase`, with unit tests, and the scopes drift test |
-| `tools/workflows/` | The check that every action under `.github/` is pinned to a full commit SHA with its version beside it, with unit tests |
-| `tests/commitlint/`, `scripts/test-commitlint.sh` | Fixture messages that must pass or fail, and their runner |
-| `package.json`, `.pre-commit-config.yaml` | commitlint and the local `commit-msg` hook |
-| `.github/workflows/ci.yml` | The `commitlint` and `commitlint-rules` jobs, never on `edited` |
-| `.github/workflows/pr-title.yml` | The `pr-title` job, the only one that runs when a pull request is edited |
-| `.github/workflows/release-please.yml`, `release-please-config.json`, `.release-please-manifest.json`, `version.txt` | Release Please with the release bot |
-| `.github/pull_request_template.md` | The one pull request template |
-| `.github/ISSUE_TEMPLATE/` | The Bug, Feature and Task forms, with blank issues off |
-| `.github/dependabot.yml`, `.github/CODEOWNERS` | Weekly updates as `chore(deps)`, and the owner |
-| `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `LICENSE` | The rules for agents and people, and the MIT license |
-| `scripts/apply-repo-settings.sh` | Merge settings, labels and the `main` ruleset, through the GitHub API |
+## Outputs and backend binding
 
-The three conventions documents, this README and `CHANGELOG.md` belong to this repository only; a new repository writes its own README and lets Release Please create its changelog.
+Use the returned `bucket_name`, `bucket_arn`, `region` and `account_id`. The `roots` entries return the `key`, `lock_key` and `writer_role_arn`. The `recovery_role_arn` returns the independent reader.
 
-What changed in each version of the conventions is in [CHANGELOG.md](CHANGELOG.md), which Release Please writes from the commits; pin a project to a [release](https://github.com/JWall-Engineering/repository-template/releases) when it needs to say which version of the conventions it follows.
+For each later root, use the `default` workspace with the exact key and corresponding writer. Provide the bucket and Region from the bootstrap outputs, use `workspace_key_prefix = "env:"`, `encrypt = true`, `use_lockfile = true`, and set `allowed_account_ids` to the backend account. A named backend credential profile can assume the output writer role while a separate provider profile performs that root's infrastructure operations. Avoid recording session credentials in backend arguments or plans. [OpenTofu S3 backend](https://opentofu.org/docs/language/settings/backends/s3/)
 
-Contribution rules are in [CONTRIBUTING.md](CONTRIBUTING.md); the rules for coding agents are in [AGENTS.md](AGENTS.md).
+The bucket enforces TLS, AES256 encryption, bucket-owner enforcement, and all four public access blocks. OpenTofu installs the bucket policy and versioning before adding the identity grants. A writer reads and writes its state and lock, and can delete only the current lock. The recovery role lists and fetches retained versions for the exact bound keys. The bucket policy blocks deletes of state keys and object versions, rejects access to unbound paths, and blocks changes to versioning, retention, and replication. Bootstrap retains control-plane permissions through the designated role. Wait for initial S3 versioning propagation, then qualify lock contention and independent version recovery before using the backend for a workload. [S3 versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html)
+
+## Local checks
+
+Run `tofu init -backend=false`, `tofu fmt -check -recursive`, `tofu validate`, and `tofu test`. The tests use mock AWS provider data and inspect the generated IAM policies. A release qualification also needs a protected AWS rehearsal for account checks, locking, retry and version recovery.
