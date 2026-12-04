@@ -1,1 +1,1 @@
-feat(templates): Add the bug form
+feat(backend): Add the bug form

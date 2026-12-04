@@ -1,1 +1,1 @@
-feat(templates,workflows): add the issue forms and their labels
+feat(backend,workflows): add the issue forms and their labels
